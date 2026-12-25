@@ -1,408 +1,266 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ooze — MEV and Bundler Retardant for Solana</title>
+<meta name="description" content="Ooze is fair transaction ordering for Solana. Every block is shuffled with a verifiable random function, so priority fees can't buy a position. Runs on stock Agave as an external scheduler.">
 <link rel="icon" type="image/png" href="/favicon.png">
-<meta name="description" content="A fair-ordering Solana validator client. Replaces priority-fee auctions with cryptographic randomness. Multidimensional. Apply to blockchain.">
-<link rel="stylesheet" href="/style.css">
-
-<style>
-/* ───── Splash-only styles (kept inline so they don't conflict) ───── */
-body.on-splash { margin: 0; padding: 0; overflow: hidden; background: #000; }
-
-#splash-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  display: block;
-  touch-action: none;
-  cursor: crosshair;
-  z-index: 50;
-}
-
-.splash-info {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-family: monospace;
-  font-size: 24px;
-  letter-spacing: 4px;
-  color: #00ff55;
-  pointer-events: none;
-  mix-blend-mode: difference;
-  text-shadow: 0 0 20px #00ff55, 0 0 40px #00ff55;
-  animation: splash-pulse 2.5s ease-in-out infinite;
-  padding: 20px;
-  text-align: center;
-  z-index: 51;
-}
-
-.splash-hint {
-  position: fixed;
-  bottom: 30px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-family: monospace;
-  font-size: 11px;
-  letter-spacing: 3px;
-  color: #00ff55;
-  opacity: 0.35;
-  pointer-events: none;
-  text-shadow: 0 0 10px #00ff55;
-  animation: splash-pulse 4s ease-in-out infinite;
-  z-index: 51;
-}
-
-@keyframes splash-pulse {
-  0%, 100% { opacity: 0.5; }
-  50% { opacity: 1; }
-}
-
-@media (max-width: 768px) {
-  .splash-info { font-size: 12px; letter-spacing: 1px; padding: 10px; }
-  .splash-hint { font-size: 9px; letter-spacing: 2px; }
-}
-
-.splash-transition {
-  position: fixed;
-  inset: 0;
-  background: #000;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 100;
-  transition: opacity 0.9s ease-in-out;
-}
-.splash-transition.active {
-  opacity: 1;
-  pointer-events: all;
-}
-
-/* When splash is dismissed, hide all splash elements */
-body.entered #splash-canvas,
-body.entered .splash-info,
-body.entered .splash-hint,
-body.entered .splash-transition { display: none; }
-
-/* ───── Hero CTA size bump (overrides /style.css for the hero buttons only) ───── */
-.hero-ctas .btn-primary,
-.hero-ctas .btn-secondary {
-  font-size: 18px;
-  padding: 18px 38px;
-  letter-spacing: 2px;
-}
-@media (max-width: 600px) {
-  .hero-ctas .btn-primary,
-  .hero-ctas .btn-secondary {
-    font-size: 15px;
-    padding: 14px 24px;
-  }
-}
-</style>
+<link rel="preload" href="/fonts/geist-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/bagel-fat-one-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/landing.css">
 </head>
+<body>
 
-<body class="landing on-splash">
-
-<!-- ═══════════════════════════════════════════════════════════════
-     SPLASH — original WebGL fluid, triple-tap to enter
-     ═══════════════════════════════════════════════════════════════ -->
-<canvas id="splash-canvas"></canvas>
-<div class="splash-info"></div>
-<div class="splash-hint">TRIPLE&nbsp;TAP&nbsp;TO&nbsp;ENTER</div>
-<div class="splash-transition" id="splash-transition"></div>
-
-<!-- WebGL Fluid library -->
-<script src="https://cdn.jsdelivr.net/npm/webgl-fluid@0.3.0/dist/webgl-fluid.umd.min.js"></script>
-<script>
-// Initialize WebGL fluid
-setTimeout(() => {
-  const canvas = document.getElementById("splash-canvas");
-  WebGLFluid(canvas, {
-    IMMEDIATE: true,
-    TRIGGER: "click",
-    SIM_RESOLUTION: 128,
-    DYE_RESOLUTION: 1024,
-    DENSITY_DISSIPATION: 0.975,
-    VELOCITY_DISSIPATION: 0.92,
-    PRESSURE: 0.15,
-    PRESSURE_ITERATIONS: 50,
-    CURL: 0,
-    SPLAT_RADIUS: 0.15,
-    SPLAT_FORCE: 8000,
-    COLORFUL: false,
-    PAUSED: false,
-    SHADING: true,
-    COLOR_UPDATE_SPEED: 0,
-    BACK_COLOR: { r: 0, g: 0, b: 0 },
-    TRANSPARENT: false,
-    COLOR: { r: 0, g: 1, b: 0.2 },
-    BLOOM: true,
-    BLOOM_ITERATIONS: 10,
-    BLOOM_RESOLUTION: 512,
-    BLOOM_INTENSITY: 1.2,
-    BLOOM_THRESHOLD: 0.5,
-    BLOOM_SOFT_KNEE: 0.4,
-    SUNRAYS: false
-  });
-}, 100);
-
-// Triple-tap to dismiss splash and reveal landing
-(function() {
-  let taps = 0;
-  let tapTimer = null;
-  let entered = false;
-  const REQUIRED_TAPS = 3;
-  const TAP_WINDOW_MS = 1000;
-
-  document.addEventListener("pointerdown", function(e) {
-    if (entered) return;
-    taps++;
-    if (tapTimer) clearTimeout(tapTimer);
-    tapTimer = setTimeout(() => { taps = 0; }, TAP_WINDOW_MS);
-
-    if (taps >= REQUIRED_TAPS) {
-      taps = 0;
-      if (tapTimer) clearTimeout(tapTimer);
-      enterLanding();
-    }
-  });
-
-  function enterLanding() {
-    if (entered) return;
-    entered = true;
-    const overlay = document.getElementById("splash-transition");
-    overlay.classList.add("active");
-    setTimeout(() => {
-      document.body.classList.remove("on-splash");
-      document.body.classList.add("entered");
-      document.getElementById("landing").classList.remove("hidden");
-      window.scrollTo(0, 0);
-    }, 900);
-  }
-})();
-</script>
-
-<!-- ═══════════════════════════════════════════════════════════════
-     LANDING — revealed after triple-tap
-     ═══════════════════════════════════════════════════════════════ -->
-<main id="landing" class="landing-main hidden">
-
-  <nav class="nav">
-    <div class="nav-logo"><a href="/">OOZE</a></div>
-    <div class="nav-links">
-      <a href="/analyze.html">FORENSICS</a>
-      <a href="https://dashboard.ooze.run" target="_blank" rel="noopener">DASHBOARD</a>
-      <a href="https://lab.ooze.run" target="_blank" rel="noopener">LABS</a>
-      <a class="nav-icon" href="https://github.com/SwagasaurusFLEX/ooze-validator" target="_blank" rel="noopener" aria-label="View on GitHub">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-          <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.4 3-.405 1.02.005 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
-        </svg>
-      </a>
-      <a class="nav-icon" href="https://x.com/0ooozzzzeeee" target="_blank" rel="noopener" aria-label="Follow on X">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
-        </svg>
-      </a>
-    </div>
-  </nav>
-
-  <section class="hero">
-    <div class="hero-logo">OOZE</div>
-    <div class="hero-tagline">
-      <div>MEV AND BUNDLER RETARDANT.</div>
-      <div>MULTIDIMENSIONAL. APPLY TO BLOCKCHAIN.</div>
-    </div>
-    <div class="hero-ctas">
-      <a class="btn-primary" href="https://lab.ooze.run" target="_blank" rel="noopener">TRY OOZE →</a>
-      <a class="btn-secondary" href="/analyze.html">ANALYZE A TOKEN →</a>
-    </div>
-  </section>
-
-  <section class="problem">
-    <div class="section-label">§ THE PROBLEM</div>
-    <h2 class="problem-headline">Solana validators sort transactions by priority fee.<br>The richest wallet always wins.</h2>
-    <div class="stats-grid">
-      <div class="stat">
-        <div class="stat-num">98<span class="stat-unit">%</span></div>
-        <div class="stat-label">of validators run Jito's client</div>
-      </div>
-      <div class="stat">
-        <div class="stat-num">770<span class="stat-unit">/773</span></div>
-        <div class="stat-label">monopoly on block production</div>
-      </div>
-      <div class="stat">
-        <div class="stat-num">85<span class="stat-unit">%</span></div>
-        <div class="stat-label">decline in active validators since Oct 2024</div>
-      </div>
-      <div class="stat">
-        <div class="stat-num">$14.7M</div>
-        <div class="stat-label">extracted from retail in a single peak day</div>
-      </div>
-    </div>
-    <p class="problem-explainer">
-      Bundlers pay astronomical priority fees to land in positions 1–5. They buy the float at floor prices.
-      By the time retail's transaction lands at position 7, the price has 10x'd. Then the dump.
-      <br><br>
-      This pattern runs thousands of times per day. It's not a bug — it's the mechanism.
-    </p>
-  </section>
-
-  <section class="built">
-    <div class="section-label">§ WHAT WE BUILT</div>
-    <div class="cards">
-
-      <a class="card" href="/analyze.html">
-        <div class="card-tag">LIVE</div>
-        <div class="card-title">Forensics</div>
-        <div class="card-sub">ooze.run</div>
-        <div class="card-body">
-          On-chain analysis tool. Paste any Solana token, expose bundler clustering and sandwich patterns by wallet. The proof that the problem exists.
-        </div>
-        <div class="card-cta">Analyze a token →</div>
-      </a>
-
-      <a class="card" href="https://github.com/SwagasaurusFLEX/ooze-validator" target="_blank" rel="noopener">
-        <div class="card-tag">SHIPPED</div>
-        <div class="card-title">Validator Client</div>
-        <div class="card-sub">github.com/SwagasaurusFLEX/ooze-validator</div>
-        <div class="card-body">
-          Agave fork with a new transaction scheduler. Replaces priority-fee ordering with VRF-seeded randomness. Bundles can't be guaranteed. Sandwiches can't be constructed.
-        </div>
-        <div class="card-cta">View the code →</div>
-      </a>
-
-      <a class="card" href="https://dashboard.ooze.run" target="_blank" rel="noopener">
-        <div class="card-tag">LIVE</div>
-        <div class="card-title">Validator Economics</div>
-        <div class="card-sub">dashboard.ooze.run</div>
-        <div class="card-body">
-          Live dashboard analyzing 773 validators across 15GB+ of on-chain data. The structural case for fair-ordering infrastructure, in numbers.
-        </div>
-        <div class="card-cta">Open dashboard →</div>
-      </a>
-
-      <a class="card" href="https://lab.ooze.run" target="_blank" rel="noopener">
-        <div class="card-tag">LIVE</div>
-        <div class="card-title">Labs</div>
-        <div class="card-sub">lab.ooze.run</div>
-        <div class="card-body">
-          A playground to test Ooze. Drip free SOL, point your wallet at the RPC, send transactions through a fair-ordering validator. More tools coming.
-        </div>
-        <div class="card-cta">Enter the lab →</div>
-      </a>
-
-    </div>
-  </section>
-
-  <section class="consensus">
-    <div class="section-label">§ CONSENSUS</div>
-    <h2 class="consensus-headline">Ooze doesn't break Solana. It just stops Solana from breaking users.</h2>
-    <div class="consensus-grid">
-      <div class="consensus-block">
-        <div class="consensus-label">VALID BLOCKS</div>
-        <div class="consensus-body">
-          Solana's consensus rules don't constrain transaction ordering — they require valid signatures, correct state transitions, and timely propagation. Ooze produces blocks that satisfy all three. Any Solana validator (Jito, agave, Firedancer, or another Ooze node) accepts an Ooze block the same way it accepts any other.
-        </div>
-      </div>
-      <div class="consensus-block">
-        <div class="consensus-label">REVENUE POTENTIAL</div>
-        <div class="consensus-body">
-          Bundlers pay Jito validators to extract value from users — and pools, retail, and Solana itself notice. Ooze validators capture base fees, priority fees, and inflation rewards while charging higher commission rates. They earn stake delegation from LSTs and holders who want their SOL working for the chain instead of against it. As trust in MEV-extractive infrastructure erodes, fair-ordering validators stand to take both market share and premium pricing.
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="how">
-    <div class="section-label">§ HOW IT WORKS</div>
-    <div class="how-grid">
-      <div class="how-step">
-        <div class="how-num">01</div>
-        <div class="how-title">Buffer</div>
-        <div class="how-body">Pending transactions accumulate in the validator's scheduler. Wait for at least 16 transactions or 50ms.</div>
-      </div>
-      <div class="how-step">
-        <div class="how-num">02</div>
-        <div class="how-title">VRF</div>
-        <div class="how-body">Compute a verifiable random function over (slot, hash of tx_set) using the validator's identity Ed25519 keypair.</div>
-      </div>
-      <div class="how-step">
-        <div class="how-num">03</div>
-        <div class="how-title">Shuffle</div>
-        <div class="how-body">Seed a ChaCha20 CSPRNG with the VRF output. Use it to randomize transaction order before block construction.</div>
-      </div>
-      <div class="how-step">
-        <div class="how-num">04</div>
-        <div class="how-title">Verify</div>
-        <div class="how-body">Anyone can take the published VRF proof and confirm the validator didn't cheat. No new key registry. No trust assumptions.</div>
-      </div>
-    </div>
-    <div class="how-result">
-      <div class="how-result-label">WHAT BREAKS</div>
-      <div>Atomic bundling · Sandwich attacks · Sniper rugs · Coordinated launches</div>
-    </div>
-    <div class="how-result preserved">
-      <div class="how-result-label">WHAT STAYS</div>
-      <div>Validator fee revenue · Honest arbitrage · Liquidations · Network throughput</div>
-    </div>
-  </section>
-
-  <section class="roadmap">
-    <div class="section-label">§ ROADMAP</div>
-    <div class="roadmap-grid">
-      <div class="roadmap-item shipped">
-        <div class="roadmap-version">v0</div>
-        <div class="roadmap-status">SHIPPED</div>
-        <div class="roadmap-body">
-          Validator client fork · Standalone VRF crate · Forensics tool live · Demo bundler · Comparison candlestick chart
-        </div>
-      </div>
-      <div class="roadmap-item">
-        <div class="roadmap-version">v1</div>
-        <div class="roadmap-status">NEXT</div>
-        <div class="roadmap-body">
-          Public devnet deployment · oozeSOL liquid staking pool · DEX integrations · Forensics counterfactual replay
-        </div>
-      </div>
-      <div class="roadmap-item">
-        <div class="roadmap-version">v1.5</div>
-        <div class="roadmap-status">SOON</div>
-        <div class="roadmap-body">
-          ECVRF migration · On-chain VRF proof publication · Validator monitoring dashboard
-        </div>
-      </div>
-      <div class="roadmap-item">
-        <div class="roadmap-version">v2</div>
-        <div class="roadmap-status">FUTURE</div>
-        <div class="roadmap-body">
-          Threshold VRF · Distributed randomness beacon · Protocol-level enforcement · Quantum entropy research
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <footer class="footer">
-    <div class="footer-tagline">
-      OOZE · MEV AND BUNDLER RETARDANT · APPLY TO BLOCKCHAIN
-    </div>
-    <div class="footer-links">
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span><span class="word">Ooze</span></a>
+    <nav class="nav-links" aria-label="Products">
+      <a href="#globber">Globber</a>
       <a href="/analyze.html">Forensics</a>
-      <a href="https://lab.ooze.run" target="_blank" rel="noopener">Labs</a>
-      <a href="https://dashboard.ooze.run" target="_blank" rel="noopener">Dashboard</a>
-      <a href="https://github.com/SwagasaurusFLEX/ooze-validator" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://x.com/0ooozzzzeeee" target="_blank" rel="noopener">X / Twitter</a>
+      <a href="https://lab.ooze.run" target="_blank" rel="noopener">Lab</a>
+      <a href="https://watch.ooze.run" target="_blank" rel="noopener">Watch</a>
+      <a href="#how">How it works</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="social">
+      <a href="https://x.com/0ooozzzzeeee" target="_blank" rel="noopener" aria-label="Ooze on X" title="X"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a>
+      <a href="https://t.me/Oo0ooze" target="_blank" rel="noopener" aria-label="Ooze on Telegram" title="Telegram"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.944 0A12 12 0 1 0 24 12 12 12 0 0 0 11.944 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.230.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg></a>
+      <a href="https://github.com/SwagasaurusFLEX/ooze-scheduler" target="_blank" rel="noopener" aria-label="Ooze on GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.930 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.005 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
     </div>
-    <div class="footer-credit">
-      Built for Colosseum Frontier · Apache 2.0
+  </div>
+</header>
+
+<main>
+
+<section class="hero" id="hero">
+  <canvas id="fluid" aria-hidden="true"></canvas>
+  <div class="wrap hero-in">
+    <div class="eyebrow">FAIR TRANSACTION ORDERING FOR SOLANA</div>
+    <h1>MEV and bundler retardant. <em>Blockchain Solution.</em></h1>
+    <p class="lede">Ooze shuffles every block with a verifiable random function. Priority fees still get paid, they just can't buy a position. It runs on stock Agave as an external scheduler: no validator fork.</p>
+    <div class="tagline">MULTIDIMENSIONAL · VERIFIABLE · NO FORK</div>
+  </div>
+  <div class="hint" aria-hidden="true">MOVE OR TAP TO OOZE</div>
+</section>
+
+<section class="sec" id="problem">
+  <div class="wrap">
+    <div class="label">§ THE PROBLEM</div>
+    <h2>On Solana, a spot at the front of the block is for sale. <em>Bundlers buy it.</em></h2>
+    <p class="body">Bundlers pay for positions 1–5, buy the float at the floor, and sell into retail landing at position 7 after the price has 10x'd. This runs thousands of times a day. It isn't a bug, it's the mechanism.</p>
+    <div class="tiles">
+      <div class="tile"><div class="v">98.1<small>%</small></div><div class="k">of blocks produced by validators running Jito's auction</div></div>
+      <div class="tile"><div class="v">770<small>/773</small></div><div class="k">active validators running Jito</div></div>
+      <div class="tile"><div class="v">85<small>%</small></div><div class="k">fewer active validators than in October 2024</div></div>
+      <div class="tile"><div class="v">$14.7M</div><div class="k">of MEV extracted in a single peak day (mid-2024)</div></div>
     </div>
-  </footer>
+    <p class="source">Validator snapshot April 2, 2026; block and MEV figures March 2026 · <a href="https://dashboard.ooze.run" target="_blank" rel="noopener">dashboard.ooze.run</a></p>
+  </div>
+</section>
+
+<section class="sec" id="globber">
+  <div class="wrap">
+    <div class="label">§ WHAT WE BUILT</div>
+    <h2>Fair ordering at both ends: <em>the block and the launch.</em></h2>
+    <div class="cards">
+      <a class="card feature" href="https://github.com/SwagasaurusFLEX/Globber" target="_blank" rel="noopener">
+        <div class="top"><span class="chip live">DEVNET</span></div>
+        <h3>Globber</h3>
+        <div class="url">the anti-sniper, anti-bundle launchpad</div>
+        <p>Orders collect into short batches called globs, and everyone in a glob pays the same price. The glob closes at a random moment, so speed gets bots nothing.</p>
+        <div class="go">Open Globber →</div>
+      </a>
+      <a class="card" href="https://github.com/SwagasaurusFLEX/ooze-scheduler" target="_blank" rel="noopener">
+        <div class="top"><span class="chip">OPEN SOURCE</span></div>
+        <h3>Ooze Scheduler</h3>
+        <div class="url">github.com/SwagasaurusFLEX/ooze-scheduler</div>
+        <p>The fair-ordering scheduler for stock Agave 4.5. ECVRF randomness per slot, a position for every transaction, and a check anyone can run.</p>
+        <div class="go">View the code →</div>
+      </a>
+      <a class="card" href="/analyze.html">
+        <div class="top"><span class="chip live">LIVE</span></div>
+        <h3>Forensics</h3>
+        <div class="url">ooze.run/analyze</div>
+        <p>Paste any pump.fun token and see bundler clusters, waves and wash trading by wallet. The proof that the problem exists.</p>
+        <div class="go">Analyze a token →</div>
+      </a>
+      <a class="card" href="https://lab.ooze.run" target="_blank" rel="noopener">
+        <div class="top"><span class="chip live">LIVE</span></div>
+        <h3>Lab</h3>
+        <div class="url">lab.ooze.run</div>
+        <p>A playground validator running Ooze ordering. Drip free SOL, point your wallet at the RPC and send transactions through it.</p>
+        <div class="go">Enter the lab →</div>
+      </a>
+      <a class="card" href="https://watch.ooze.run" target="_blank" rel="noopener">
+        <div class="top"><span class="chip live">LIVE</span></div>
+        <h3>Watch</h3>
+        <div class="url">watch.ooze.run</div>
+        <p>A live readout of the validator set: identity, vote account, stake, last vote, credits and status, read straight from the chain.</p>
+        <div class="go">Watch the validators →</div>
+      </a>
+      <a class="card" href="https://dashboard.ooze.run" target="_blank" rel="noopener">
+        <div class="top"><span class="chip">RESEARCH</span></div>
+        <h3>Validator Economics</h3>
+        <div class="url">dashboard.ooze.run</div>
+        <p>773 validators and 15 GB+ of on-chain data: why validators ended up selling transaction order, in numbers.</p>
+        <div class="go">Open the dashboard →</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="how">
+  <div class="wrap">
+    <div class="label">§ HOW IT WORKS</div>
+    <h2>A validator plugs it in. <em>Fees stop buying position.</em></h2>
+    <div class="steps">
+      <div class="step">
+        <div class="n">01</div>
+        <h3>Take the scheduler</h3>
+        <p>Agave started with <code>--enable-scheduler-bindings</code> hands block scheduling to one outside process. Ooze is that process. Agave runs each batch in exactly the order it's sent.</p>
+      </div>
+      <div class="step">
+        <div class="n">02</div>
+        <h3>One VRF per slot</h3>
+        <p>The leader evaluates an ECVRF (RFC 9381) for the slot. Each key gets exactly one valid output per slot, so the leader can't re-roll until it likes the result.</p>
+      </div>
+      <div class="step">
+        <div class="n">03</div>
+        <h3>Position from the signature</h3>
+        <p>Each transaction's place is a hash of that randomness and its own signature, lowest first. The fee doesn't count, and adding transactions doesn't move anyone else.</p>
+      </div>
+      <div class="step">
+        <div class="n">04</div>
+        <h3>Anyone can check</h3>
+        <p>The proof is published after the slot ends. Anyone can confirm the executed transactions are in order. A leader that reorders them gets caught.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="claims">
+  <div class="wrap">
+    <div class="label">§ WHAT IT GUARANTEES</div>
+    <h2>Position can't be bought, and the leader <em>can't cheat where anyone can see.</em></h2>
+    <div class="two">
+      <div class="box yes">
+        <div class="h">WHAT IT STOPS</div>
+        <ul>
+          <li><b>Buying position with fees.</b> Priority fees are paid but don't move a transaction.</li>
+          <li><b>Grinding the randomness.</b> A real VRF: one output per key and slot.</li>
+          <li><b>Re-rolling by adding transactions.</b> Positions never depend on the rest of the block.</li>
+          <li><b>Reordering.</b> A leader that reorders is caught by the public check.</li>
+        </ul>
+      </div>
+      <div class="box no">
+        <div class="h">WHAT IT CAN'T STOP (YET)</div>
+        <ul>
+          <li><b>Extra copies buy extra chances.</b> Twenty versions of one trade are twenty tickets. Each copy that fails still pays a base fee.</li>
+          <li><b>A leader can leak the randomness.</b> It could tell a bundler privately, and nobody could see that.</li>
+          <li><b>Dropping a transaction leaves no trace.</b> An omitted transaction isn't in the block to check.</li>
+          <li><b>The randomness is known ahead.</b> The leader can compute it for its slots early. The fix being built mixes in the hash of the block before its window.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="consensus">
+  <div class="wrap">
+    <div class="label">§ CONSENSUS</div>
+    <h2>Ooze doesn't break Solana. <em>It stops Solana from breaking users.</em></h2>
+    <p class="body">Solana's consensus rules don't constrain transaction order. They require valid signatures, correct state transitions and timely propagation, and an Ooze block meets all three. Jito, Agave and Firedancer validators accept it like any other block.</p>
+    <p class="body">An Ooze validator still earns base fees, priority fees and inflation rewards. What it offers stakers is a validator that works for users instead of against them.</p>
+  </div>
+</section>
 
 </main>
 
+<footer class="foot">
+  <div class="wrap">
+    <div class="tag">OOZE · MEV AND BUNDLER RETARDANT · APPLY TO BLOCKCHAIN</div>
+    <div class="spacer" style="flex:1"></div>
+    <div class="links">
+      <a href="https://github.com/SwagasaurusFLEX/Globber" target="_blank" rel="noopener">Globber</a>
+      <a href="/analyze.html">Forensics</a>
+      <a href="https://lab.ooze.run" target="_blank" rel="noopener">Lab</a>
+      <a href="https://watch.ooze.run" target="_blank" rel="noopener">Watch</a>
+      <a href="https://dashboard.ooze.run" target="_blank" rel="noopener">Dashboard</a>
+      <a href="https://github.com/SwagasaurusFLEX/ooze-scheduler" target="_blank" rel="noopener">GitHub</a>
+    </div>
+    <div class="lic">Apache 2.0</div>
+  </div>
+</footer>
+
+<!-- Fluid behind the hero. The library listens on the canvas, and its touch handlers block scrolling, so the canvas
+     takes no input itself: the hero forwards pointer moves and taps to it as mouse events. Swipes still scroll. -->
+<script src="https://cdn.jsdelivr.net/npm/webgl-fluid@0.3.0/dist/webgl-fluid.umd.min.js"></script>
+<script>
+(function () {
+  const hero = document.getElementById("hero");
+  const canvas = document.getElementById("fluid");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const gl = (() => { try { return !!document.createElement("canvas").getContext("webgl"); } catch { return false; } })();
+  if (reduced || !gl || typeof WebGLFluid !== "function") { hero.classList.add("no-fluid"); canvas.remove(); return; }
+
+  const small = matchMedia("(pointer: coarse)").matches || innerWidth < 760;
+  WebGLFluid(canvas, {
+    IMMEDIATE: true,
+    TRIGGER: "hover",
+    SIM_RESOLUTION: small ? 96 : 128,
+    DYE_RESOLUTION: small ? 512 : 1024,
+    DENSITY_DISSIPATION: 0.97,
+    VELOCITY_DISSIPATION: 0.92,
+    PRESSURE: 0.15,
+    PRESSURE_ITERATIONS: small ? 20 : 40,
+    CURL: 0,
+    SPLAT_RADIUS: small ? 0.25 : 0.18,
+    SPLAT_FORCE: 6000,
+    COLORFUL: false,
+    SHADING: true,
+    COLOR_UPDATE_SPEED: 0,
+    BACK_COLOR: { r: 0.02, g: 0.043, b: 0.031 }, // --bg
+    TRANSPARENT: false,
+    BLOOM: true,
+    BLOOM_ITERATIONS: small ? 6 : 8,
+    BLOOM_RESOLUTION: small ? 128 : 256,
+    BLOOM_INTENSITY: 0.8,
+    BLOOM_THRESHOLD: 0.6,
+    BLOOM_SOFT_KNEE: 0.4,
+    SUNRAYS: false,
+  });
+
+  const send = (type, x, y) => canvas.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
+  // The library's mouse pointer starts with a placeholder color far too bright ([30, 0, 300]) and only gets a real
+  // one on its first mousedown. A hover before any click splats the placeholder and the simulation goes black for
+  // good. So press and release once at load to give it a real color. (Colors come out rainbow; CSS turns them green.)
+  { const r = canvas.getBoundingClientRect(); send("mousedown", r.left + r.width / 2, r.top + r.height / 2); send("mouseup", r.left + r.width / 2, r.top + r.height / 2); }
+  let lastInput = 0;
+  hero.addEventListener("pointermove", e => { lastInput = performance.now(); send("mousemove", e.clientX, e.clientY); }, { passive: true });
+  hero.addEventListener("pointerdown", e => { lastInput = performance.now(); send("mousedown", e.clientX, e.clientY); }, { passive: true });
+  addEventListener("pointerup", e => send("mouseup", e.clientX, e.clientY), { passive: true });
+  addEventListener("pointercancel", e => send("mouseup", e.clientX, e.clientY), { passive: true });
+  // The library's own window touchend handler looks up a touch the canvas never received and throws. Nothing else
+  // on this page uses touchend, so stop it here.
+  addEventListener("touchend", e => e.stopImmediatePropagation(), { capture: true });
+
+  // When nobody is touching it, a slow drip every few seconds keeps the hero alive. Only while the hero is on screen.
+  let visible = true;
+  new IntersectionObserver(([en]) => { visible = en.isIntersecting; }).observe(hero);
+  function drip() {
+    if (visible && !document.hidden && performance.now() - lastInput > 4000) {
+      const r = canvas.getBoundingClientRect();
+      let x = r.left + r.width * (0.45 + Math.random() * 0.5), y = r.top + r.height * (0.15 + Math.random() * 0.6);
+      const dx = (Math.random() - 0.5) * 26, dy = 10 + Math.random() * 16;
+      let i = 0;
+      const t = setInterval(() => { x += dx; y += dy; send("mousemove", x, y); if (++i >= 8) clearInterval(t); }, 16);
+    }
+    setTimeout(drip, 2600 + Math.random() * 2200);
+  }
+  setTimeout(drip, 1800);
+})();
+</script>
 </body>
 </html>
