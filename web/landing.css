@@ -81,8 +81,6 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .hero h1 em { display: block; font-style: normal; color: var(--ooze); }
 .lede { color: var(--fg-2); font-size: 17.5px; max-width: 600px; margin: 22px 0 0; text-shadow: 0 1px 16px rgba(5, 11, 8, 0.9); }
 .hero .tagline { margin-top: 38px; font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.16em; color: var(--muted); }
-.hint { position: absolute; right: 32px; bottom: 26px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.18em; color: var(--muted); opacity: 0.75; pointer-events: none; }
-.hero.no-fluid .hint { display: none; }
 
 /* ───────── sections ───────── */
 section.sec { padding: 96px 0 0; }
@@ -160,7 +158,6 @@ section.sec { padding: 96px 0 0; }
   .hero::before { background: linear-gradient(180deg, rgba(5, 11, 8, 0.35) 0%, rgba(5, 11, 8, 0.7) 55%, var(--bg) 100%); }
   .hero-in { padding-top: 48px; padding-bottom: 72px; }
   .lede { font-size: 16px; }
-    .hint { right: 18px; bottom: 16px; }
   section.sec { padding-top: 72px; }
   .cards, .two, .steps { grid-template-columns: 1fr; }
   .tile .v { font-size: 42px; }
